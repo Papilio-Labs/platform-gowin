@@ -323,12 +323,18 @@ resource and Fmax summary is printed after the build.
 | `board_build.oss_vhdl_top` | VHDL top entities for GHDL (default: entities named in the Verilog sources) |
 | `board_build.oss_yowasp` | `1` to use the YoWASP wrappers on PATH instead (fallback) |
 
+**Installing the tools.** Download the OSS CAD Suite yourself from
+https://github.com/YosysHQ/oss-cad-suite-build/releases (Windows: the
+`oss-cad-suite-windows-x64` archive; Linux and macOS have their own), extract it anywhere, and
+point `board_build.oss_cad_suite_path` (or the `OSS_CAD_SUITE` environment variable) at the
+folder that contains `bin` and `lib`. Papilio does not host or repackage the suite.
+
 **Finding the tools**, in this order: `board_build.oss_cad_suite_path`, the `OSS_CAD_SUITE`
-environment variable, a `tool-oss-cad-suite` PlatformIO package (optional; give its URL in
-`platform_packages`), then PATH. Both the suite's `bin` and `lib` folders are put on PATH
-(`yosys.exe` exits without `lib`). The fallback `board_build.oss_yowasp = 1` expects
-`yowasp-yosys`, `yowasp-nextpnr-himbaechel-gowin` and `gowin_pack` on PATH
-(`pip install yowasp-yosys yowasp-nextpnr-himbaechel-gowin apycula`).
+environment variable, a `tool-oss-cad-suite` PlatformIO package (only if you host a
+PlatformIO-style package yourself and list it in `platform_packages`), then PATH. Both the
+suite's `bin` and `lib` folders are put on PATH (`yosys.exe` exits without `lib`). The fallback
+`board_build.oss_yowasp = 1` expects `yowasp-yosys`, `yowasp-nextpnr-himbaechel-gowin` and
+`gowin_pack` on PATH (`pip install yowasp-yosys yowasp-nextpnr-himbaechel-gowin apycula`).
 
 **Constraints.** Give every `IO_PORT` an `IO_TYPE`. Without one the open-source flow
 assumes LVCMOS18, which clashes with LVCMOS33 pins in the same bank; the build warns about
