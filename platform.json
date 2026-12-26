@@ -39,6 +39,12 @@
       "optional": true,
       "version": "~2.40900.0"
     },
+    "tool-oss-cad-suite": {
+      "type": "tool",
+      "optional": true,
+      "version": "*",
+      "description": "OSS CAD Suite (Yosys, nextpnr, Apicula) for board_build.fpga_toolchain = oss. Set its URL in platform_packages."
+    },
     "toolchain-gowin": {
       "type": "toolchain",
       "optional": true,

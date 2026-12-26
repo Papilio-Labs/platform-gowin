@@ -17,6 +17,37 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from platformio.package.manager.library import LibraryPackageManager
 
+_OSS_FLOW = None
+
+def load_oss_flow(env=None):
+    """Load builder/oss_flow.py (open-source toolchain support), once."""
+    global _OSS_FLOW
+    if _OSS_FLOW is not None:
+        return _OSS_FLOW
+    import importlib.util
+    candidates = []
+    if "__file__" in globals():
+        candidates.append(Path(__file__).resolve().parent)
+    try:
+        candidates.append(Path(env.PioPlatform().get_dir()) / "builder")
+    except Exception:
+        pass
+    for directory in candidates:
+        module_path = directory / "oss_flow.py"
+        if module_path.is_file():
+            spec = importlib.util.spec_from_file_location("papilio_oss_flow", module_path)
+            module = importlib.util.module_from_spec(spec)
+            sys.modules["papilio_oss_flow"] = module
+            spec.loader.exec_module(module)
+            _OSS_FLOW = module
+            return module
+    raise RuntimeError("builder/oss_flow.py not found")
+
+def get_fpga_toolchain(env):
+    """Return 'gowin' (default) or 'oss' from board_build.fpga_toolchain."""
+    oss_flow = load_oss_flow(env)
+    return oss_flow.get_toolchain(env.BoardConfig().get("build.fpga_toolchain", "gowin"))
+
 def find_gowin_toolchain(env):
     """Locate Gowin toolchain installation."""
     # Check environment variable first
@@ -217,9 +248,15 @@ def get_fpga_sources(env):
     gprj_path = project_dir / gprj_file
     
     all_sources = []
-    
-    if gprj_path.exists():
-        all_sources.append(str(gprj_path))
+
+    try:
+        use_oss = get_fpga_toolchain(env) == "oss"
+    except Exception:
+        use_oss = False  # reported when the build action runs
+
+    if gprj_path.exists() or use_oss:
+        if gprj_path.exists() and not use_oss:
+            all_sources.append(str(gprj_path))
         
         # Scan for source files
         sources = scan_fpga_sources(fpga_dir)
@@ -236,6 +273,14 @@ def get_fpga_sources(env):
 
 def build_fpga_action(target, source, env):
     """SCons action for building FPGA bitstream."""
+    try:
+        toolchain = get_fpga_toolchain(env)
+    except Exception as error:
+        print(f"Error: {error}")
+        return 1
+    if toolchain == "oss":
+        return build_fpga_oss(target, source, env)
+
     print("=" * 70)
     print(f"Building FPGA Gateware (Platform v{PLATFORM_VERSION})...")
     print("=" * 70)
@@ -416,6 +461,123 @@ exit
     print("FPGA Build Complete!")
     print("=" * 70)
     
+    return 0
+
+def _run_logged(oss_flow, tools, command, log_path, cwd, step):
+    """Run one flow step, keeping its output in log_path. Returns the log text."""
+    print(f"  {step}...")
+    Path(log_path).unlink(missing_ok=True)
+    result = subprocess.run(command, cwd=str(cwd), capture_output=True, text=True,
+                            env=tools.environment(), timeout=1800)
+    log_text = (result.stdout or "") + (result.stderr or "")
+    if not Path(log_path).is_file():
+        Path(log_path).write_text(log_text, encoding="utf-8")
+    else:
+        log_text = Path(log_path).read_text(encoding="utf-8", errors="replace") or log_text
+    if result.returncode != 0:
+        tail = "\n".join(log_text.strip().splitlines()[-25:])
+        raise oss_flow.OssFlowError(f"{step} failed (exit {result.returncode}). See {log_path}\n{tail}")
+    return log_text
+
+def build_fpga_oss(target, source, env):
+    """Build the FPGA bitstream with Yosys, nextpnr-himbaechel and gowin_pack."""
+    oss_flow = load_oss_flow(env)
+    board = env.BoardConfig()
+    print("=" * 70)
+    print(f"Building FPGA Gateware with the open-source toolchain (Platform v{PLATFORM_VERSION})...")
+    print("=" * 70)
+
+    project_dir = Path(env.get("PROJECT_DIR"))
+    fpga_dir = project_dir / "fpga"
+    build_dir = Path(env.subst("$BUILD_DIR"))
+    work_dir = build_dir / "oss"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    try:
+        package_dir = None
+        try:
+            package_dir = env.PioPlatform().get_package_dir(oss_flow.PACKAGE_NAME)
+        except Exception:
+            pass
+        tools = oss_flow.find_oss_tools(
+            suite_path=board.get("build.oss_cad_suite_path", ""),
+            package_dir=package_dir,
+            use_yowasp=oss_flow.is_true(board.get("build.oss_yowasp", "0")),
+        )
+        print(f"Tools: {tools.source}")
+
+        sources = scan_fpga_sources(fpga_dir)
+        library_sources = scan_library_sources(env)
+        verilog = sources['verilog'] + library_sources['verilog']
+        vhdl = sources['vhdl'] + library_sources['vhdl']
+        headers = sources['headers'] + library_sources['headers']
+        print(f"  {len(verilog)} Verilog/SystemVerilog, {len(vhdl)} VHDL, "
+              f"{len(sources['constraints'])} constraint file(s)")
+        if not verilog and not vhdl:
+            raise oss_flow.OssFlowError(f"No HDL sources found in {fpga_dir / 'src'} or the library dependencies.")
+        if not sources['constraints']:
+            raise oss_flow.OssFlowError(f"No .cst constraint file found in {fpga_dir / 'constraints'}.")
+
+        env.Depends(target, [str(p) for p in verilog + vhdl + headers + sources['constraints']])
+
+        for warning in oss_flow.check_io_types(sources['constraints']):
+            print(f"Warning: {warning}")
+
+        top = board.get("build.fpga_top_module", "top")
+        family = board.get("build.device", "GW2A-18")
+        device = board.get("build.fpga_device_full", "GW2A-LV18PG256C8/I7")
+        synth_family = board.get("build.fpga_family", "GW2A").lower()
+
+        # VHDL goes through GHDL to Verilog first.
+        converted = oss_flow.convert_vhdl(
+            tools, vhdl, verilog, work_dir,
+            configured_tops=oss_flow.split_list(board.get("build.oss_vhdl_top", "")))
+        yosys_inputs = [Path(p) for p in verilog] + converted
+        include_dirs = list(dict.fromkeys(
+            [str(p.parent.resolve()) for p in headers] + [str((fpga_dir / "src").resolve())]))
+
+        synth_json = work_dir / "synth.json"
+        script = work_dir / "synth.ys"
+        script.write_text(oss_flow.yosys_script(yosys_inputs, include_dirs, top, synth_family, synth_json))
+        print("Synthesis and place & route...")
+        _run_logged(oss_flow, tools, oss_flow.yosys_command(tools, script, work_dir / "synth.log"),
+                    work_dir / "synth.log", work_dir, "Yosys synthesis")
+
+        cst = oss_flow.merge_constraints(sources['constraints'], work_dir / "constraints.cst")
+        vopts, pack_flags = oss_flow.gpio_options(board.get)
+        sdc = board.get("build.oss_sdc", "")
+        if sdc:
+            sdc = Path(sdc) if Path(sdc).is_absolute() else project_dir / sdc
+            if not sdc.is_file():
+                raise oss_flow.OssFlowError(f"board_build.oss_sdc file not found: {sdc}")
+            env.Depends(target, str(sdc))
+        pnr_json = work_dir / "pnr.json"
+        pnr_log = work_dir / "pnr.log"
+        command = oss_flow.nextpnr_command(
+            tools, device, family, cst, synth_json, pnr_json, sdc=sdc or None,
+            extra=oss_flow.split_args(board.get("build.oss_nextpnr_args", "")), vopts=vopts)
+        command += ["--log", str(pnr_log)]
+        pnr_text = _run_logged(oss_flow, tools, command, pnr_log, work_dir, "nextpnr place & route")
+
+        fs_path = work_dir / "fpga_bitstream.fs"
+        _run_logged(oss_flow, tools,
+                    oss_flow.gowin_pack_command(tools, family, pnr_json, fs_path, pack_flags),
+                    work_dir / "pack.log", work_dir, "gowin_pack")
+
+        dest = build_dir / "fpga_bitstream.bin"
+        if dest.exists():
+            os.chmod(dest, 0o666)
+        size = oss_flow.fs_to_bin(fs_path, dest)
+        os.chmod(dest, 0o666)
+    except oss_flow.OssFlowError as error:
+        print(f"Error: {error}")
+        return 1
+
+    oss_flow.print_summary(pnr_text)
+    print(f"Bitstream: {dest} ({size:,} bytes)")
+    print("=" * 70)
+    print("FPGA Build Complete!")
+    print("=" * 70)
     return 0
 
 # Register the FPGA build action and source getter with the environment

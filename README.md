@@ -291,6 +291,62 @@ board_build.fpga_top_module = top
 upload_protocol = pesptool  ; or openfpgaloader, gowin, esptool
 ```
 
+## Open-source toolchain (optional)
+
+By default FPGA gateware is built with Gowin EDA. Set `board_build.fpga_toolchain = oss`
+to build with the open-source flow instead: Yosys (`synth_gowin`) -> nextpnr-himbaechel
+-> `gowin_pack` (Apicula). The default is `gowin`, so existing projects build exactly as
+before. Papilio library development uses the open-source flow; cores stay on Gowin EDA.
+
+```ini
+[env:fpga]
+platform = https://github.com/Papilio-Labs/platform-gowin.git
+board = papilio_retrocade_fpga
+framework = hdl
+board_build.fpga_toolchain = oss
+board_build.oss_cad_suite_path = C:/oss-cad-suite   ; or set OSS_CAD_SUITE
+```
+
+The same sources are used as for the Gowin build (`fpga/src`, `fpga/constraints/*.cst` and
+library `gateware/` folders). `fpga/project.gprj` is not needed or modified. The result is
+`.pio/build/<env>/fpga_bitstream.bin` (converted from the `.fs` that `gowin_pack` writes), so
+resident-loader uploads work unchanged. Logs and intermediate files are in
+`.pio/build/<env>/oss/` (`synth.log`, `pnr.log`, `pnr.json`, `fpga_bitstream.fs`). A short
+resource and Fmax summary is printed after the build.
+
+| Setting | Purpose |
+| --- | --- |
+| `board_build.fpga_toolchain` | `gowin` (default) or `oss` |
+| `board_build.oss_cad_suite_path` | OSS CAD Suite folder (contains `bin` and `lib`) |
+| `board_build.oss_sdc` | SDC timing file, relative to the project (for example `create_clock -name pix -period 13.468 [get_nets pix]`) |
+| `board_build.oss_nextpnr_args` | Extra nextpnr arguments, for example `--seed 3` |
+| `board_build.oss_vhdl_top` | VHDL top entities for GHDL (default: entities named in the Verilog sources) |
+| `board_build.oss_yowasp` | `1` to use the YoWASP wrappers on PATH instead (fallback) |
+
+**Finding the tools**, in this order: `board_build.oss_cad_suite_path`, the `OSS_CAD_SUITE`
+environment variable, a `tool-oss-cad-suite` PlatformIO package (optional; give its URL in
+`platform_packages`), then PATH. Both the suite's `bin` and `lib` folders are put on PATH
+(`yosys.exe` exits without `lib`). The fallback `board_build.oss_yowasp = 1` expects
+`yowasp-yosys`, `yowasp-nextpnr-himbaechel-gowin` and `gowin_pack` on PATH
+(`pip install yowasp-yosys yowasp-nextpnr-himbaechel-gowin apycula`).
+
+**Constraints.** Give every `IO_PORT` an `IO_TYPE`. Without one the open-source flow
+assumes LVCMOS18, which clashes with LVCMOS33 pins in the same bank; the build warns about
+each such line. Differential HDMI outputs need `IO_TYPE=LVCMOS33D` (use `TLVDS_OBUF` in the
+design with the schematic pin pairs). The `use_*_as_gpio` options map to the matching
+`gowin_pack` flags (and nextpnr's `sspi_as_gpio`).
+
+**VHDL.** When the sources include `.vhd`/`.vhdl` files, GHDL converts each top entity to
+Verilog first (`ghdl --synth --std=08 --ieee=synopsys -frelaxed --out=verilog`) and the
+result is given to Yosys. GHDL is found in the suite `bin` folder or on PATH; if it is
+missing the build stops and names the install step (on Windows:
+`winget install ghdl.ghdl.ucrt64.mcode`).
+
+**Differences from Gowin EDA.** Timing is reported by nextpnr, not Gowin's timing
+analyser. A design without an SDC is timed against nextpnr's default clock target, so add
+an `.sdc` for real numbers. The `.bin` size depends on the design (907,418 bytes for the RGB LED template,
+577,178 for the HDMI test pattern).
+
 ## Adding IP Cores
 
 1. Open `fpga/project.gprj` in Gowin IDE
