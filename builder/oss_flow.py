@@ -101,7 +101,7 @@ class OssTools:
 
 def _suite_tools(root, source):
     """Tools in an OSS CAD Suite folder. bin and lib both go on PATH (yosys.exe exits without lib)."""
-    root = Path(root)
+    root = Path(os.path.abspath(root))  # steps run in another folder, so no relative paths
     bin_dir, lib_dir = root / "bin", root / "lib"
     yosys = _exe(bin_dir, "yosys")
     nextpnr = _exe(bin_dir, "nextpnr-himbaechel")
@@ -242,8 +242,8 @@ def fs_to_bin(fs_path, bin_path):
     bits = []
     for number, line in enumerate(Path(fs_path).read_text(encoding="ascii").splitlines(), 1):
         line = line.strip()
-        if not line:
-            continue
+        if not line or line.startswith("//"):
+            continue  # blank lines and gowin_pack metadata (//CheckSum, //UserCode)
         if set(line) - {"0", "1"}:
             raise OssFlowError(f"{fs_path}:{number}: not a bitstream line: {line[:40]!r}")
         bits.append(line)
@@ -323,13 +323,45 @@ def convert_vhdl(tools, vhdl_files, verilog_files, work_dir, configured_tops=(),
 # Commands
 # ---------------------------------------------------------------------------
 
+def stage_headers(headers, dest):
+    """
+    Copy header files into one folder and return its name for ``-I``.
+
+    Yosys does not strip quotes from ``-I`` values, so an include directory
+    with a space in its path (``C:/Users/Alice/My Project``) cannot be passed.
+    A folder inside the build directory, used as a relative path, always works.
+    Returns (copied names, warnings about same-named headers with different content).
+    """
+    dest = Path(dest)
+    dest.mkdir(parents=True, exist_ok=True)
+    for old in dest.iterdir():
+        if old.is_file():
+            old.unlink()
+    seen, warnings = {}, []
+    for header in headers:
+        header = Path(header)
+        data = header.read_bytes()
+        if header.name in seen:
+            if seen[header.name] != data:
+                warnings.append(f"Two different headers named {header.name}; using the first one.")
+            continue
+        seen[header.name] = data
+        (dest / header.name).write_bytes(data)
+    return sorted(seen), warnings
+
+
 def yosys_script(verilog_files, include_dirs, top, family, json_out):
+    for directory in include_dirs:
+        if re.search(r"\s", str(directory)):
+            raise OssFlowError(
+                f"Include directory '{directory}' contains a space, which Yosys cannot take "
+                "for -I. Use stage_headers() and pass the staged folder.")
     includes = " ".join(f"-I {Path(d).as_posix()}" for d in include_dirs)
     files = " ".join(f'"{Path(f).as_posix()}"' for f in verilog_files)
     return (
         f"read_verilog -sv {includes} {files}\n"
         f"hierarchy -top {top}\n"
-        f"synth_gowin -top {top} -family {family} -json {Path(json_out).as_posix()}\n"
+        f"synth_gowin -top {top} -family {family} -json \"{Path(json_out).as_posix()}\"\n"
     )
 
 

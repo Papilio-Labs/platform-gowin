@@ -87,6 +87,28 @@ class ToolchainSettingTests(unittest.TestCase):
                 calls.clear()
 
 
+class SourceTrackingTests(unittest.TestCase):
+    def test_oss_sdc_is_a_source_dependency(self):
+        get_sources = fpga_builder["get_fpga_sources"]
+
+        class Board:
+            def get(self, name, default=None):
+                return {"build.fpga_toolchain": "oss", "build.oss_sdc": "timing.sdc"}.get(name, default)
+
+        class Env:
+            def get(self, name):
+                return "C:/project" if name == "PROJECT_DIR" else None
+
+            def BoardConfig(self):
+                return Board()
+
+            def GetProjectOption(self, name, default):
+                return default
+
+        sources = get_sources(Env())
+        self.assertIn(str(Path("C:/project") / "timing.sdc"), sources)
+
+
 class ToolLookupTests(unittest.TestCase):
     def test_setting_beats_environment_beats_package_beats_path(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -105,6 +127,18 @@ class ToolLookupTests(unittest.TestCase):
             self.assertIn("tool-oss-cad-suite", tools.source)
             tools = oss.find_oss_tools("", {}, None, which)
             self.assertEqual(tools.source, "PATH")
+
+    def test_relative_suite_path_becomes_absolute(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            make_suite(Path(temporary) / "tools" / "suite")
+            previous = oss.os.getcwd()
+            oss.os.chdir(temporary)
+            try:
+                tools = oss.find_oss_tools("tools/suite", {}, None, lambda name: None)
+            finally:
+                oss.os.chdir(previous)
+            for path in [tools.yosys, tools.nextpnr, tools.gowin_pack, *tools.path_dirs]:
+                self.assertTrue(Path(path).is_absolute(), path)
 
     def test_bin_and_lib_both_go_on_path(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -153,10 +187,17 @@ class BitstreamTests(unittest.TestCase):
             self.assertEqual(oss.fs_to_bin(fs, binary), 3)
             self.assertEqual(binary.read_bytes(), b"\xff\x00\x00")
 
+    def test_gowin_pack_metadata_comments_are_skipped(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            fs, binary = Path(temporary) / "a.fs", Path(temporary) / "a.bin"
+            fs.write_text("//CheckSum:0x1234\n//UserCode:0x0\n11110000\n")
+            self.assertEqual(oss.fs_to_bin(fs, binary), 1)
+            self.assertEqual(binary.read_bytes(), b"\xf0")
+
     def test_bad_lines_are_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             fs = Path(temporary) / "a.fs"
-            fs.write_text("// header\n")
+            fs.write_text("1010\nxyz\n")
             with self.assertRaisesRegex(oss.OssFlowError, "not a bitstream line"):
                 oss.fs_to_bin(fs, Path(temporary) / "a.bin")
             fs.write_text("101\n")
@@ -263,7 +304,31 @@ class CommandTests(unittest.TestCase):
     def test_yosys_script(self):
         script = oss.yosys_script(["a.v", "b.v"], ["inc"], "top", "gw2a", "out.json")
         self.assertIn("read_verilog -sv -I inc", script)
-        self.assertIn("synth_gowin -top top -family gw2a -json out.json", script)
+        self.assertIn('synth_gowin -top top -family gw2a -json "out.json"', script)
+
+    def test_yosys_script_quotes_file_and_json_paths_with_spaces(self):
+        script = oss.yosys_script(["C:/My Project/a.v"], ["include"], "top", "gw2a",
+                                  "C:/My Project/out.json")
+        self.assertIn('"C:/My Project/a.v"', script)
+        self.assertIn('-json "C:/My Project/out.json"', script)
+
+    def test_include_directory_with_a_space_is_refused(self):
+        with self.assertRaisesRegex(oss.OssFlowError, "contains a space"):
+            oss.yosys_script(["a.v"], ["C:/My Project/inc"], "top", "gw2a", "o.json")
+
+    def test_headers_are_staged_without_spaces_in_the_include_path(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "My Lib").mkdir()
+            (root / "My Lib" / "a.vh").write_text("`define A")
+            (root / "b.vh").write_text("`define B")
+            (root / "other").mkdir()
+            (root / "other" / "b.vh").write_text("`define DIFFERENT")
+            names, warnings = oss.stage_headers(
+                [root / "My Lib" / "a.vh", root / "b.vh", root / "other" / "b.vh"], root / "include")
+            self.assertEqual(names, ["a.vh", "b.vh"])
+            self.assertEqual((root / "include" / "b.vh").read_text(), "`define B")
+            self.assertEqual(len(warnings), 1)
 
 
 class SummaryTests(unittest.TestCase):

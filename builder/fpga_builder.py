@@ -257,6 +257,11 @@ def get_fpga_sources(env):
     if gprj_path.exists() or use_oss:
         if gprj_path.exists() and not use_oss:
             all_sources.append(str(gprj_path))
+        if use_oss:
+            sdc = env.BoardConfig().get("build.oss_sdc", "")
+            if sdc:
+                sdc = Path(sdc) if Path(sdc).is_absolute() else project_dir / sdc
+                all_sources.append(str(sdc))  # editing only the timing file must rebuild
         
         # Scan for source files
         sources = scan_fpga_sources(fpga_dir)
@@ -533,8 +538,12 @@ def build_fpga_oss(target, source, env):
             tools, vhdl, verilog, work_dir,
             configured_tops=oss_flow.split_list(board.get("build.oss_vhdl_top", "")))
         yosys_inputs = [Path(p) for p in verilog] + converted
-        include_dirs = list(dict.fromkeys(
-            [str(p.parent.resolve()) for p in headers] + [str((fpga_dir / "src").resolve())]))
+        # Headers are staged in build/oss/include and passed as a relative -I, because
+        # Yosys cannot take an -I path containing spaces.
+        _, header_warnings = oss_flow.stage_headers(headers, work_dir / "include")
+        for warning in header_warnings:
+            print(f"Warning: {warning}")
+        include_dirs = ["include"]
 
         synth_json = work_dir / "synth.json"
         script = work_dir / "synth.ys"
