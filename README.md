@@ -119,7 +119,7 @@ remain necessary. On Linux, grant the normal serial-device permissions.
 
 ### Versioned installs and upgrading existing projects
 
-Platform **v1.2.0** includes uploader package **0.2.0**. Both are installed
+Platform **v1.3.0** includes uploader package **0.2.0**. Both are installed
 from the same Git tag, not separate registry packages. Template **v0.1.0**
 pins both references to this tag. PlatformIO registry publication is deferred.
 
@@ -127,7 +127,7 @@ For a stable FPGA installation:
 
 ```ini
 [env:fpga]
-platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.2.0
+platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.0
 board = papilio_retrocade_fpga
 framework = hdl
 ; papilio_serial is the board default; no upload_protocol override is needed.
@@ -146,7 +146,7 @@ For existing projects:
 
    ```ini
    platform_packages =
-       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.2.0
+       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.0
        platformio/tool-esptoolpy @ ~2.40900.0
    ```
 
