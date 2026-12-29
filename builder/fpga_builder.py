@@ -158,10 +158,17 @@ def scan_library_sources(env):
     if isinstance(exclusions, str):
         exclusions = exclusions.split()
     seen = set()
+    transitive = set()
     while specs:
         spec = specs.pop(0)
         package = manager.get_package(spec)
         if not package:
+            if str(spec) in transitive:
+                # A dependency of a library, not listed in this project's lib_deps. Libraries list
+                # software-only dependencies (for example papilio_os for their Arduino code) that
+                # have no gateware, so an FPGA build does not need them installed.
+                print(f"Note: skipping library dependency that is not installed (no gateware needed unless a module is missing): {spec}")
+                continue
             raise RuntimeError(f"FPGA library dependency not installed: {spec}")
         package_path = Path(os.path.abspath(package.path))
         canonical_path = package_path.resolve()
@@ -188,6 +195,7 @@ def scan_library_sources(env):
             dependency_spec = manager.dependency_to_spec(dependency)
             if dependency.get('optional') and not manager.get_package(dependency_spec):
                 continue
+            transitive.add(str(dependency_spec))
             specs.append(dependency_spec)
     return sources
 
