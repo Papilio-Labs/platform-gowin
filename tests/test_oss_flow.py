@@ -221,6 +221,19 @@ class ConstraintTests(unittest.TestCase):
             self.assertIn("pins.cst:5", warnings[0])
             self.assertIn("LVCMOS18", warnings[0])
 
+    def test_commented_out_ports_do_not_warn(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            cst = Path(temporary) / "pins.cst"
+            cst.write_text(
+                '# IO_PORT "hash" PULL_MODE=UP;\n'
+                '// IO_PORT "slash" PULL_MODE=UP;\n'
+                '/* IO_PORT "block"\n   PULL_MODE=UP; */\n'
+                'IO_PORT "real" PULL_MODE=UP;\n')
+            warnings = oss.check_io_types([cst])
+            self.assertEqual(len(warnings), 1)
+            self.assertIn('"real"', warnings[0])
+            self.assertIn("pins.cst:5", warnings[0])
+
     def test_complete_constraints_do_not_warn(self):
         with tempfile.TemporaryDirectory() as temporary:
             cst = Path(temporary) / "pins.cst"

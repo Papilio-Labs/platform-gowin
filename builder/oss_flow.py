@@ -201,7 +201,9 @@ def check_io_types(cst_paths):
     warnings = []
     for path in cst_paths:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
-        text = re.sub(r"//[^\n]*", "", text)
+        # Blank out comments but keep the newlines so reported line numbers stay right.
+        text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
+        text = re.sub(r"(//|#)[^\n]*", "", text)
         for match in _IO_PORT.finditer(text):
             if "IO_TYPE" not in match.group(2).upper():
                 line = text.count("\n", 0, match.start()) + 1
