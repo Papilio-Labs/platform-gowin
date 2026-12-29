@@ -63,6 +63,25 @@ class LibraryGatewareTests(unittest.TestCase):
             self.assertEqual([p.name for p in result["headers"]], ["defs.vh"])
             self.assertEqual(result["vhdl"], [])
 
+    def test_gateware_archive_is_skipped_by_default(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            package = root / "fpga" / "lib"
+            (package / "gateware" / "archive").mkdir(parents=True)
+            (package / "gateware" / "constraints").mkdir()
+            (package / "gateware" / "live.v").write_text("module live; endmodule")
+            (package / "gateware" / "archive" / "live.v").write_text("module live; endmodule")
+            (package / "gateware" / "archive" / "old.vh").write_text("`define OLD")
+            manager = SimpleNamespace(
+                get_package=lambda spec: SimpleNamespace(path=str(package)),
+                get_pkg_dependencies=lambda pkg: [],
+                dependency_to_spec=lambda dep: dep["name"],
+            )
+            with patch.dict(scan_libraries.__globals__, {"LibraryPackageManager": lambda _: manager}):
+                result = scan_libraries(FakeEnv(root, ["lib"]))
+            self.assertEqual([p.as_posix().split("/gateware/")[1] for p in result["verilog"]], ["live.v"])
+            self.assertEqual(result["headers"], [])
+
     def test_missing_required_dependency_fails(self):
         manager = SimpleNamespace(get_package=lambda spec: None)
         with patch.dict(scan_libraries.__globals__, {"LibraryPackageManager": lambda _: manager}):

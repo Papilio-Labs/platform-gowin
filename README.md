@@ -393,10 +393,10 @@ board_build.fpga_exclude_sources =
     papilio_spi_slave/gateware/spi_wb_bridge.v
 ```
 
-The exclusion above is needed when using the current SPI and Wishbone bus
-libraries together: each contains a different `simple_spi_wb_bridge` module.
-Choose exclusions appropriate to the design; the platform does not silently
-choose between conflicting implementations.
+Library `gateware/archive/` folders (retired sources kept for reference, see
+papilio-library-standards) are never added to a build, so they do not need an
+exclusion. The platform does not silently choose between conflicting live
+implementations; exclude the ones you do not want as shown above.
 
 ### Mixed-Language Projects
 

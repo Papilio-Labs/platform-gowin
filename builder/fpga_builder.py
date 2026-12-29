@@ -171,6 +171,10 @@ def scan_library_sources(env):
         gateware = package_path / "gateware"
         if gateware.is_dir():
             for path in gateware.rglob("*"):
+                # gateware/archive/ holds retired sources kept for reference (papilio-library-standards);
+                # they often redefine live modules, so they never go into a build.
+                if "archive" in path.relative_to(gateware).parts[:-1]:
+                    continue
                 relative_path = f"{package_path.name}/{path.relative_to(package_path).as_posix()}"
                 if not path.is_file() or any(fnmatch(relative_path, pattern) for pattern in exclusions):
                     continue
