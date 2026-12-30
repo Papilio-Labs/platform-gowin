@@ -201,9 +201,7 @@ def check_io_types(cst_paths):
     warnings = []
     for path in cst_paths:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
-        # Blank out comments but keep the newlines so reported line numbers stay right.
-        text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
-        text = re.sub(r"(//|#)[^\n]*", "", text)
+        text = _strip_comments(text)
         for match in _IO_PORT.finditer(text):
             if "IO_TYPE" not in match.group(2).upper():
                 line = text.count("\n", 0, match.start()) + 1
@@ -215,14 +213,67 @@ def check_io_types(cst_paths):
     return warnings
 
 
-def merge_constraints(cst_paths, out_path):
-    """nextpnr takes one cst file; use the file itself, or a combined copy for several."""
+_IO_LOC = re.compile(r"IO_LOC\s+\"?([^\"\s;]+)\"?\s+([^;]*);", re.IGNORECASE)
+
+
+_COMMENT = re.compile(r"/\*.*?\*/|(?://|#)[^\n]*", re.DOTALL)
+
+
+def _strip_comments(text):
+    # One pass, so text inside a // comment cannot open a /* block. Newlines stay for line numbers.
+    return _COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
+
+
+def check_constraint_clashes(cst_paths):
+    """
+    Check IO_LOC lines across all constraint files before they are merged.
+
+    Raises OssFlowError (naming the files and line numbers) when one port is
+    placed on different pins, or when two ports share a pin. Returns warnings
+    for a port placed on the same pin more than once.
+    """
+    entries = []  # (port, pins, file name, line)
+    for path in cst_paths:
+        text = _strip_comments(Path(path).read_text(encoding="utf-8", errors="replace"))
+        for match in _IO_LOC.finditer(text):
+            pins = tuple(p.strip().upper() for p in match.group(2).split(",") if p.strip())
+            line = text.count("\n", 0, match.start()) + 1
+            entries.append((match.group(1), pins, Path(path).name, line))
+
+    errors, warnings = [], []
+    by_port, by_pin = {}, {}
+    for port, pins, name, line in entries:
+        where = f"{name}:{line}"
+        if port in by_port:
+            first_pins, first_where = by_port[port]
+            if first_pins == pins:
+                warnings.append(f"port \"{port}\" is placed on {','.join(pins)} twice ({first_where} and {where}).")
+            else:
+                errors.append(f"port \"{port}\" is on {','.join(first_pins)} in {first_where} "
+                              f"but on {','.join(pins)} in {where}.")
+        else:
+            by_port[port] = (pins, where)
+        for pin in pins:
+            if pin in by_pin and by_pin[pin][0] != port:
+                errors.append(f"pin {pin} is used by \"{by_pin[pin][0]}\" in {by_pin[pin][1]} "
+                              f"and by \"{port}\" in {where}.")
+            else:
+                by_pin.setdefault(pin, (port, where))
+    if errors:
+        raise OssFlowError("Constraint files clash:\n  " + "\n  ".join(errors))
+    return warnings
+
+
+def merge_constraints(cst_paths, out_path, header=None):
+    """One cst file for the whole project: the file itself, or a combined copy for several."""
     cst_paths = [Path(p) for p in cst_paths]
     if len(cst_paths) == 1:
         return cst_paths[0]
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with out_path.open("w", encoding="utf-8") as out:
+        if header:
+            out.write(header.rstrip("\n") + "\n")
         for path in cst_paths:
             out.write(f"// {path.name}\n")
             out.write(path.read_text(encoding="utf-8", errors="replace"))
