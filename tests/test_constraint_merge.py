@@ -101,5 +101,35 @@ class GprjTests(unittest.TestCase):
                 update_gprj_file(gprj, sources, fpga, EMPTY_LIBS, Path(tmp) / "libdeps")
 
 
+class GprjOutsideTests(unittest.TestCase):
+    def test_cst_in_another_impl_folder_is_not_taken_for_the_generated_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fpga, gprj, sources = make_project(Path(tmp), {"pins.cst": 'IO_LOC "x" P6;\n'},
+                                               gprj_files=["impl/vendor/constraints_merged.cst"])
+            with self.assertRaisesRegex(ConstraintError, "outside fpga/constraints"):
+                update_gprj_file(gprj, sources, fpga, EMPTY_LIBS, Path(tmp) / "libdeps")
+
+    def test_two_outside_cst_files_are_an_error_even_without_a_constraints_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fpga, gprj, sources = make_project(Path(tmp), {}, gprj_files=["a.cst", "b.cst"])
+            with self.assertRaisesRegex(ConstraintError, "outside fpga/constraints"):
+                update_gprj_file(gprj, sources, fpga, EMPTY_LIBS, Path(tmp) / "libdeps")
+
+    def test_one_outside_cst_alone_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fpga, gprj, sources = make_project(Path(tmp), {}, gprj_files=["a.cst"])
+            update_gprj_file(gprj, sources, fpga, EMPTY_LIBS, Path(tmp) / "libdeps")
+            self.assertEqual(gprj_csts(gprj), ["a.cst"])
+
+
+class CommentTests(unittest.TestCase):
+    def test_block_delimiters_inside_line_comments_do_not_hide_pins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            a = write(Path(tmp) / "a.cst", '// old block began with /*\nIO_LOC "x" P6;\n// ended with */\n')
+            b = write(Path(tmp) / "b.cst", 'IO_LOC "x" P8;\n')
+            with self.assertRaisesRegex(oss.OssFlowError, "a.cst:2"):
+                oss.check_constraint_clashes([a, b])
+
+
 if __name__ == "__main__":
     unittest.main()

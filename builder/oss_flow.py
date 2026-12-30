@@ -201,9 +201,7 @@ def check_io_types(cst_paths):
     warnings = []
     for path in cst_paths:
         text = Path(path).read_text(encoding="utf-8", errors="replace")
-        # Blank out comments but keep the newlines so reported line numbers stay right.
-        text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
-        text = re.sub(r"(//|#)[^\n]*", "", text)
+        text = _strip_comments(text)
         for match in _IO_PORT.finditer(text):
             if "IO_TYPE" not in match.group(2).upper():
                 line = text.count("\n", 0, match.start()) + 1
@@ -218,10 +216,12 @@ def check_io_types(cst_paths):
 _IO_LOC = re.compile(r"IO_LOC\s+\"?([^\"\s;]+)\"?\s+([^;]*);", re.IGNORECASE)
 
 
+_COMMENT = re.compile(r"/\*.*?\*/|(?://|#)[^\n]*", re.DOTALL)
+
+
 def _strip_comments(text):
-    # Blank out comments but keep the newlines so reported line numbers stay right.
-    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.DOTALL)
-    return re.sub(r"(//|#)[^\n]*", "", text)
+    # One pass, so text inside a // comment cannot open a /* block. Newlines stay for line numbers.
+    return _COMMENT.sub(lambda m: "\n" * m.group(0).count("\n"), text)
 
 
 def check_constraint_clashes(cst_paths):

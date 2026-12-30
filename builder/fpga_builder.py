@@ -233,20 +233,35 @@ def update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir,
 
     gprj_parent = Path(gprj_path).parent
     hdl_extensions = {'.v', '.sv', '.vh', '.svh', '.vhd', '.vhdl'}
-    for file_elem in list(filelist.findall('File')):
+    merged_path = os.path.abspath(Path(fpga_dir) / "impl" / MERGED_CST_NAME)
+    constraints_dir = Path(fpga_dir) / "constraints"
+
+    def classify(file_elem):
         path = gprj_parent / file_elem.get('path', '')
+        if path.suffix.lower() != '.cst':
+            return path, None
+        if os.path.abspath(path) == merged_path:
+            return path, 'old_merged'
+        if is_within(path, constraints_dir):
+            return path, 'managed'
+        return path, 'outside'
+
+    # Gowin EDA reads only one .cst file, so an enabled .cst outside fpga/constraints/ would
+    # replace the pins there (or compete with other outside files when the folder is empty).
+    outside = [e for e in filelist.findall('File')
+               if classify(e)[1] == 'outside' and e.get('enable') != '0']
+    if outside and (sources['constraints'] or len(outside) > 1):
+        raise ConstraintError(
+            f"{gprj_path} lists {', '.join(e.get('path') for e in outside)}, a .cst file outside "
+            "fpga/constraints/. Gowin EDA reads only one .cst file, so the pins of the others would be "
+            "silently replaced. Remove it from the project or move it into fpga/constraints/.")
+
+    for file_elem in list(filelist.findall('File')):
+        path, kind = classify(file_elem)
         managed_hdl = path.suffix.lower() in hdl_extensions and (
             is_within(path, Path(fpga_dir) / "src") or is_within(path, libdeps_dir)
         )
-        is_cst = path.suffix.lower() == '.cst'
-        managed_constraint = is_cst and is_within(path, Path(fpga_dir) / "constraints")
-        old_merged = is_cst and path.name == MERGED_CST_NAME and is_within(path, Path(fpga_dir) / "impl")
-        if is_cst and not managed_constraint and not old_merged and sources['constraints']:
-            raise ConstraintError(
-                f"{gprj_path} lists {file_elem.get('path')}, a .cst file outside fpga/constraints/. "
-                "Gowin EDA reads only one .cst file, so it would replace the pins in fpga/constraints/. "
-                "Remove it from the project or move it into fpga/constraints/.")
-        if managed_hdl or managed_constraint or old_merged:
+        if managed_hdl or kind in ('managed', 'old_merged'):
             filelist.remove(file_elem)
 
     constraint_group = [merged_cst] if merged_cst else sources['constraints']
