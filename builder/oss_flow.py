@@ -15,6 +15,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # for hdmi_lvds, next to this file
+import hdmi_lvds  # noqa: E402
+
 TOOLCHAINS = ("gowin", "oss")
 DEFAULT_TOOLCHAIN = "gowin"
 PACKAGE_NAME = "tool-oss-cad-suite"
@@ -83,8 +86,9 @@ def _exe(directory, name):
 class OssTools:
     """Resolved tool locations plus the directories to put on PATH."""
 
-    def __init__(self, source, path_dirs, yosys, nextpnr, gowin_pack, ghdl=None, yowasp=False):
+    def __init__(self, source, path_dirs, yosys, nextpnr, gowin_pack, ghdl=None, yowasp=False, python=None):
         self.source = source
+        self.python = python  # the interpreter that has apycula, used to run gowin_pack with the HDMI output fix
         self.path_dirs = [str(d) for d in path_dirs]
         self.yosys = yosys
         self.nextpnr = nextpnr
@@ -99,6 +103,15 @@ class OssTools:
         return env
 
 
+def _suite_python(lib_dir):
+    """The Python of an OSS CAD Suite (lib/python3.x.exe or lib/python3), which has apycula."""
+    for pattern in ("python3.*.exe", "python3.*", "python3.exe", "python3"):
+        for candidate in sorted(Path(lib_dir).glob(pattern)):
+            if candidate.is_file() and candidate.suffix in ("", ".exe"):
+                return str(candidate)
+    return None
+
+
 def _suite_tools(root, source):
     """Tools in an OSS CAD Suite folder. bin and lib both go on PATH (yosys.exe exits without lib)."""
     root = Path(os.path.abspath(root))  # steps run in another folder, so no relative paths
@@ -109,7 +122,8 @@ def _suite_tools(root, source):
     if not (yosys and nextpnr and gowin_pack):
         return None
     dirs = [d for d in (bin_dir, lib_dir) if d.is_dir()]
-    return OssTools(source, dirs, yosys, nextpnr, gowin_pack, ghdl=_exe(bin_dir, "ghdl"))
+    return OssTools(source, dirs, yosys, nextpnr, gowin_pack, ghdl=_exe(bin_dir, "ghdl"),
+                    python=_suite_python(lib_dir))
 
 
 def find_oss_tools(suite_path=None, environ=None, package_dir=None, which=None, use_yowasp=False):
@@ -443,7 +457,19 @@ def nextpnr_command(tools, device, family, cst, json_in, json_out, sdc=None, ext
 
 
 def gowin_pack_command(tools, family, pnr_json, fs_out, flags=()):
-    return [tools.gowin_pack, "-d", family, "-o", str(fs_out), *flags, str(pnr_json)]
+    """
+    The gowin_pack command. HDMI-style outputs (TLVDS_OBUF with IO_TYPE=LVCMOS33D) go through
+    hdmi_pack.py, which gives them Gowin EDA's encoding; plain gowin_pack encodes them as
+    LVDS25 in a 1.2 V bank and the picture is lost. Every other design uses gowin_pack as is.
+    """
+    plain = [tools.gowin_pack, "-d", family, "-o", str(fs_out), *flags, str(pnr_json)]
+    if family == hdmi_lvds.FAMILY and hdmi_lvds.needs_fix(pnr_json):
+        if tools.python:
+            return [tools.python, str(Path(__file__).resolve().parent / "hdmi_pack.py"), *plain[1:]]
+        print("Warning: this design has HDMI outputs, which the open-source flow packs wrongly "
+              "(no picture on the Retrocade) unless an OSS CAD Suite folder with its own Python is used "
+              "(board_build.oss_cad_suite_path). Use the Gowin toolchain for HDMI until then.")
+    return plain
 
 
 def yosys_command(tools, script, log):
