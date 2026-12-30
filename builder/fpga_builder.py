@@ -4,7 +4,7 @@ FPGA Builder Helper Functions
 Provides SCons-compatible functions for building Gowin FPGA bitstreams.
 """
 
-PLATFORM_VERSION = "1.3.0"
+PLATFORM_VERSION = "1.3.2"
 
 Import("env")
 import os
@@ -206,8 +206,21 @@ def is_within(path, directory):
     except ValueError:
         return False
 
-def update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir):
-    """Update .gprj XML file with discovered source files."""
+MERGED_CST_NAME = "constraints_merged.cst"
+MERGED_CST_HEADER = (
+    "// Generated file, rebuilt on every build. Edit the files in fpga/constraints/ instead.\n"
+    "// Gowin EDA reads only one .cst file per project, so they are merged here."
+)
+
+class ConstraintError(RuntimeError):
+    pass
+
+def update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir, merged_cst=None):
+    """Update .gprj XML file with discovered source files.
+
+    With merged_cst, that single file is listed instead of the individual
+    fpga/constraints/*.cst files (Gowin EDA reads only the last .cst).
+    """
     if not os.path.exists(gprj_path):
         print(f"Warning: Project file not found: {gprj_path}")
         return False
@@ -225,14 +238,23 @@ def update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir)
         managed_hdl = path.suffix.lower() in hdl_extensions and (
             is_within(path, Path(fpga_dir) / "src") or is_within(path, libdeps_dir)
         )
-        managed_constraint = path.suffix.lower() == '.cst' and is_within(path, Path(fpga_dir) / "constraints")
-        if managed_hdl or managed_constraint:
+        is_cst = path.suffix.lower() == '.cst'
+        managed_constraint = is_cst and is_within(path, Path(fpga_dir) / "constraints")
+        old_merged = is_cst and path.name == MERGED_CST_NAME and is_within(path, Path(fpga_dir) / "impl")
+        if is_cst and not managed_constraint and not old_merged and sources['constraints']:
+            raise ConstraintError(
+                f"{gprj_path} lists {file_elem.get('path')}, a .cst file outside fpga/constraints/. "
+                "Gowin EDA reads only one .cst file, so it would replace the pins in fpga/constraints/. "
+                "Remove it from the project or move it into fpga/constraints/.")
+        if managed_hdl or managed_constraint or old_merged:
             filelist.remove(file_elem)
+
+    constraint_group = [merged_cst] if merged_cst else sources['constraints']
 
     for group, file_type in (
         (sources['verilog'], 'file.verilog'),
         (sources['vhdl'], 'file.vhdl'),
-        (sources['constraints'], 'file.cst'),
+        (constraint_group, 'file.cst'),
         (library_sources['verilog'], 'file.verilog'),
         (library_sources['vhdl'], 'file.vhdl'),
     ):
@@ -339,7 +361,22 @@ def build_fpga_action(target, source, env):
     
     print(f"Updating project file: {gprj_path}")
     libdeps_dir = Path(env.subst("$PROJECT_LIBDEPS_DIR")) / env.subst("$PIOENV")
-    if not update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir):
+    merged_cst = None
+    try:
+        csts = sorted(sources['constraints'])
+        if len(csts) > 1:
+            oss_flow = load_oss_flow(env)
+            for warning in oss_flow.check_constraint_clashes(csts):
+                print(f"Warning: {warning}")
+            (fpga_dir / "impl").mkdir(exist_ok=True)
+            merged_cst = oss_flow.merge_constraints(csts, fpga_dir / "impl" / MERGED_CST_NAME,
+                                                    header=MERGED_CST_HEADER)
+            print(f"Merged {len(csts)} constraint files into impl/{MERGED_CST_NAME}: "
+                  + ", ".join(p.name for p in csts))
+        if not update_gprj_file(gprj_path, sources, fpga_dir, library_sources, libdeps_dir, merged_cst):
+            return 1
+    except RuntimeError as error:
+        print(f"Error: {error}")
         return 1
     
     # Register all source files as dependencies for this build
@@ -564,7 +601,11 @@ def build_fpga_oss(target, source, env):
         _run_logged(oss_flow, tools, oss_flow.yosys_command(tools, script, work_dir / "synth.log"),
                     work_dir / "synth.log", work_dir, "Yosys synthesis")
 
-        cst = oss_flow.merge_constraints(sources['constraints'], work_dir / "constraints.cst")
+        csts = sorted(sources['constraints'])
+        if len(csts) > 1:
+            for warning in oss_flow.check_constraint_clashes(csts):
+                print(f"Warning: {warning}")
+        cst = oss_flow.merge_constraints(csts, work_dir / "constraints.cst")
         vopts, pack_flags = oss_flow.gpio_options(board.get)
         sdc = board.get("build.oss_sdc", "")
         if sdc:

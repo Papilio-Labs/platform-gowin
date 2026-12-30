@@ -119,7 +119,7 @@ remain necessary. On Linux, grant the normal serial-device permissions.
 
 ### Versioned installs and upgrading existing projects
 
-Platform **v1.3.0** includes uploader package **0.2.0**. Both are installed
+Platform **v1.3.2** includes uploader package **0.2.0**. Both are installed
 from the same Git tag, not separate registry packages. Template **v0.1.0**
 pins both references to this tag. PlatformIO registry publication is deferred.
 
@@ -127,7 +127,7 @@ For a stable FPGA installation:
 
 ```ini
 [env:fpga]
-platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.0
+platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.2
 board = papilio_retrocade_fpga
 framework = hdl
 ; papilio_serial is the board default; no upload_protocol override is needed.
@@ -146,7 +146,7 @@ For existing projects:
 
    ```ini
    platform_packages =
-       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.0
+       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.2
        platformio/tool-esptoolpy @ ~2.40900.0
    ```
 
@@ -468,6 +468,16 @@ See [misc/cst/README.md](misc/cst/README.md) for complete documentation on:
 - Signal naming conventions
 - IO standards and electrical specifications
 - PULL_MODE and DRIVE strength guidance
+
+### Pin files
+
+Put every pin file in `fpga/constraints/`. Gowin EDA reads only one `.cst`
+file per project, so with more than one file the build merges them into
+`fpga/impl/constraints_merged.cst` (generated, edit the originals) and lists
+only that file in `project.gprj`. A port on two different pins, or two ports
+on one pin, stops the build with both file names and line numbers. A `.cst`
+listed in `project.gprj` from outside `fpga/constraints/` also stops it.
+The open-source flow merges the same way.
 
 ### Creating Custom Board Definitions
 
