@@ -119,7 +119,7 @@ remain necessary. On Linux, grant the normal serial-device permissions.
 
 ### Versioned installs and upgrading existing projects
 
-Platform **v1.3.2** includes uploader package **0.2.0**. Both are installed
+Platform **v1.4.0** includes uploader package **0.2.0**. Both are installed
 from the same Git tag, not separate registry packages. Template **v0.1.0**
 pins both references to this tag. PlatformIO registry publication is deferred.
 
@@ -127,7 +127,7 @@ For a stable FPGA installation:
 
 ```ini
 [env:fpga]
-platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.2
+platform = https://github.com/Papilio-Labs/platform-gowin.git#v1.4.0
 board = papilio_retrocade_fpga
 framework = hdl
 ; papilio_serial is the board default; no upload_protocol override is needed.
@@ -146,7 +146,7 @@ For existing projects:
 
    ```ini
    platform_packages =
-       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.3.2
+       tool-papilio-upload = https://github.com/Papilio-Labs/platform-gowin.git#v1.4.0
        platformio/tool-esptoolpy @ ~2.40900.0
    ```
 
@@ -341,6 +341,18 @@ assumes LVCMOS18, which clashes with LVCMOS33 pins in the same bank; the build w
 each such line. Differential HDMI outputs need `IO_TYPE=LVCMOS33D` (use `TLVDS_OBUF` in the
 design with the schematic pin pairs). The `use_*_as_gpio` options map to the matching
 `gowin_pack` flags (and nextpnr's `sspi_as_gpio`).
+
+**HDMI outputs.** Gowin EDA drives the HDMI pairs as 3.3 V differential outputs (`ELVDS_OBUF`,
+`IO_TYPE=LVCMOS33D`) on the Retrocade's true-LVDS pins. `gowin_pack` refuses `ELVDS_OBUF` there
+and packs `TLVDS_OBUF` as LVDS25 in a 1.2 V bank, and the picture is lost (0 of 5 loads in the board
+test). From v1.4.0, a build whose `TLVDS_OBUF` outputs have `IO_TYPE=LVCMOS33D` is packed by
+`builder/hdmi_pack.py`, which runs the installed `gowin_pack` with a hook that gives those pins and
+their banks the bits Gowin EDA writes (GW2A-18 only; the data is in `builder/data/`). It needs the
+Python of an OSS CAD Suite folder (`board_build.oss_cad_suite_path`); with YoWASP or tools on PATH
+the build warns that HDMI will show no picture. Every other design is packed by plain `gowin_pack`,
+and its bitstream is the same as before. The installed tools are not changed. **Check the picture
+on the board** after every open-source HDMI build: a passing build and a good Fmax say nothing about
+the output pins. To rebuild the data from a Gowin EDA bitstream, see `tools/make_hdmi_lvds_template.py`.
 
 **VHDL.** When the sources include `.vhd`/`.vhdl` files, GHDL converts each top entity to
 Verilog first (`ghdl --synth --std=08 --ieee=synopsys -frelaxed --out=verilog`) and the
