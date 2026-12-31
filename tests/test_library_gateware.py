@@ -178,5 +178,65 @@ class LibraryGatewareTests(unittest.TestCase):
             self.assertNotIn(".vh", (fpga / "project.gprj").read_text())
 
 
+class VerilogStdOptionTests(unittest.TestCase):
+    def _build(self, options):
+        """Run build_fpga_action against a throw-away project and return (exit code, Tcl script text)."""
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            fpga = root / "fpga"
+            (fpga / "src").mkdir(parents=True)
+            (fpga / "src" / "top.v").touch()
+            (fpga / "project.gprj").write_text("<Project><FileList/></Project>")
+            output = fpga / "impl" / "pnr"
+            output.mkdir(parents=True)
+            (output / "project.bin").write_bytes(b"bitstream")
+            build_dir = root / "build"
+            build_dir.mkdir()
+
+            class BuildEnv(FakeEnv):
+                def get(self, name):
+                    return str(root) if name == "PROJECT_DIR" else None
+
+                def subst(self, value):
+                    if value == "$BUILD_DIR":
+                        return str(build_dir)
+                    if value == "$PROJECT_LIBDEPS_DIR":
+                        return str(root / ".pio" / "libdeps")
+                    return "fpga"
+
+                def Depends(self, target, sources):
+                    pass
+
+                def BoardConfig(self):
+                    return {"build.fpga_exclude_sources": "", **options}
+
+            library_sources = {"verilog": [], "vhdl": [], "headers": []}
+            result = SimpleNamespace(stdout="", stderr="", returncode=0)
+            with patch.dict(build_fpga.__globals__, {
+                "find_gowin_toolchain": lambda _: root,
+                "find_gw_sh": lambda _: root / "gw_sh",
+                "scan_library_sources": lambda _: library_sources,
+            }), patch.object(namespace["subprocess"], "run", return_value=result):
+                code = build_fpga([], [], BuildEnv(root, []))
+            script = fpga / "impl" / "build_script.tcl"
+            return code, script.read_text() if script.exists() else ""
+
+    def test_verilog_std_is_written_before_run_all(self):
+        code, script = self._build({"build.verilog_std": "sysv2017"})
+        self.assertEqual(code, 0)
+        self.assertIn("set_option -verilog_std sysv2017", script)
+        self.assertLess(script.index("set_option -verilog_std"), script.index("run all"))
+
+    def test_verilog_std_unset_leaves_the_project_setting_alone(self):
+        code, script = self._build({})
+        self.assertEqual(code, 0)
+        self.assertNotIn("verilog_std", script)
+
+    def test_unknown_verilog_std_stops_the_build(self):
+        code, script = self._build({"build.verilog_std": "vhdl"})
+        self.assertEqual(code, 1)
+        self.assertEqual(script, "")
+
+
 if __name__ == "__main__":
     unittest.main()

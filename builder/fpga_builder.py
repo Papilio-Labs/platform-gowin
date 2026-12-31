@@ -17,6 +17,9 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 from platformio.package.manager.library import LibraryPackageManager
 
+# Values Gowin EDA accepts for `set_option -verilog_std`
+VERILOG_STANDARDS = ("v2001", "sysv2017")
+
 _OSS_FLOW = None
 
 def load_oss_flow(env=None):
@@ -412,6 +415,13 @@ def build_fpga_action(target, source, env):
     use_jtag_as_gpio = env.BoardConfig().get("build.use_jtag_as_gpio", "0")
     use_ready_as_gpio = env.BoardConfig().get("build.use_ready_as_gpio", "0")
     use_done_as_gpio = env.BoardConfig().get("build.use_done_as_gpio", "0")
+
+    # Verilog language standard for Gowin synthesis (empty: leave the project file's setting alone)
+    verilog_std = str(env.BoardConfig().get("build.verilog_std", "")).strip()
+    if verilog_std and verilog_std not in VERILOG_STANDARDS:
+        print(f"Error: board_build.verilog_std = {verilog_std!r} is not supported. "
+              f"Use one of: {', '.join(VERILOG_STANDARDS)}")
+        return 1
     
     # Get multi-boot configuration options
     multi_boot = env.BoardConfig().get("build.multi_boot", "0")
@@ -446,6 +456,10 @@ set_option -top_module {top_module}
             tcl_paths = ";".join(include_paths)
             f.write(f"\nset_option -include_path {{{tcl_paths}}}\n")
         
+        if verilog_std:
+            f.write("\n# Verilog language standard (board_build.verilog_std)\n")
+            f.write(f"set_option -verilog_std {verilog_std}\n")
+
         # Add dual-purpose pin configuration options if enabled
         if use_sspi_as_gpio in ("1", "true", "True", "yes", "Yes"):
             f.write("\n# Use SSPI pins as regular I/O\n")

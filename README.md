@@ -291,6 +291,29 @@ board_build.fpga_top_module = top
 upload_protocol = pesptool  ; or openfpgaloader, gowin, esptool
 ```
 
+### Gowin EDA build options
+
+These are set per environment as `board_build.<name>` and written into the Tcl script that drives Gowin EDA (`fpga/impl/build_script.tcl`).
+
+| Option | Values | What it does |
+|---|---|---|
+| `board_build.use_sspi_as_gpio` | `1` | Use the SSPI pins as regular I/O (`set_option -use_sspi_as_gpio 1`) |
+| `board_build.use_mspi_as_gpio` | `1` | Use the MSPI pins as regular I/O |
+| `board_build.use_jtag_as_gpio` | `1` | Use the JTAG pins as regular I/O. Can make the board unprogrammable by JTAG |
+| `board_build.use_ready_as_gpio` | `1` | Use the READY pin as regular I/O |
+| `board_build.use_done_as_gpio` | `1` | Use the DONE pin as regular I/O |
+| `board_build.verilog_std` | `v2001`, `sysv2017` | Verilog language standard for synthesis (`set_option -verilog_std`). Leave it unset to keep the project file's setting. Set `sysv2017` for libraries whose `.v` files use SystemVerilog constructs such as `typedef` or `type'(...)` casts, for example [papilio_wishbone_ddr3](https://github.com/Papilio-Labs/papilio_wishbone_ddr3). Any other value stops the build with an error |
+
+```ini
+[env:fpga]
+platform = https://github.com/Papilio-Labs/platform-gowin.git
+board = papilio_retrocade_fpga
+framework = hdl
+board_build.verilog_std = sysv2017
+```
+
+The open-source flow (`board_build.fpga_toolchain = oss`) ignores `verilog_std`: Yosys reads the sources with its own SystemVerilog front end.
+
 ## Open-source toolchain (optional)
 
 By default FPGA gateware is built with Gowin EDA. Set `board_build.fpga_toolchain = oss`
