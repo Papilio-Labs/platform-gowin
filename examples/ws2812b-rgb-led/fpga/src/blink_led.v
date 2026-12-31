@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 module blink_led(
     input  wire clk,          // 27MHz clock from ESP32
     input  wire rst_n,        // Active low reset

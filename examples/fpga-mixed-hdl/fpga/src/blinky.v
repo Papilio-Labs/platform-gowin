@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Simple LED Blinky for Gowin FPGA
  * 

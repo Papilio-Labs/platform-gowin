@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /*
  * WS2812B RGB LED Controller
  * 

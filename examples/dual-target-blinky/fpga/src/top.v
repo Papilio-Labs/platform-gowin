@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 /**
  * Papilio RetroCade - Simple GPIO Pass-through Example
  * ESP32-S3 + Gowin FPGA

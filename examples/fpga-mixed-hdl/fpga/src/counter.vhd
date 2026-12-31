@@ -1,3 +1,4 @@
+-- SPDX-License-Identifier: MIT
 -- Simple VHDL counter module
 -- Demonstrates mixed Verilog/VHDL design support in Gowin platform
 
